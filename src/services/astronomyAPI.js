@@ -1,0 +1,216 @@
+import axios from 'axios';
+import { starCatalog } from '../data/starCatalog';
+import { constellationData } from '../data/constellations';
+
+// NASA API endpoints (using free APIs)
+const NASA_API_KEY = 'DEMO_KEY'; // Replace with actual API key
+const NASA_BASE_URL = 'https://api.nasa.gov';
+
+// Calculate celestial coordinates
+const calculateCelestialPosition = (ra, dec, lst, lat) => {
+  // Convert right ascension and declination to altitude and azimuth
+  const raRad = (ra * 15) * Math.PI / 180; // Convert hours to degrees then to radians
+  const decRad = dec * Math.PI / 180;
+  const latRad = lat * Math.PI / 180;
+  const lstRad = lst * Math.PI / 180;
+  
+  const hourAngle = lstRad - raRad;
+  
+  // Calculate altitude
+  const sinAlt = Math.sin(decRad) * Math.sin(latRad) + 
+                 Math.cos(decRad) * Math.cos(latRad) * Math.cos(hourAngle);
+  const altitude = Math.asin(sinAlt) * 180 / Math.PI;
+  
+  // Calculate azimuth
+  const cosAz = (Math.sin(decRad) - Math.sin(latRad) * sinAlt) / 
+                (Math.cos(latRad) * Math.cos(Math.asin(sinAlt)));
+  let azimuth = Math.acos(cosAz) * 180 / Math.PI;
+  
+  if (Math.sin(hourAngle) > 0) {
+    azimuth = 360 - azimuth;
+  }
+  
+  return { altitude, azimuth };
+};
+
+// Calculate Local Sidereal Time
+const calculateLST = (longitude, date) => {
+  const J2000 = new Date('2000-01-01T12:00:00Z');
+  const daysSinceJ2000 = (date - J2000) / (1000 * 60 * 60 * 24);
+  
+  // Greenwich Mean Sidereal Time
+  const gmst = 18.697374558 + 24.06570982441908 * daysSinceJ2000;
+  
+  // Local Sidereal Time
+  const lst = gmst + longitude / 15;
+  
+  return (lst % 24) * 15; // Convert to degrees
+};
+
+export const fetchCelestialData = async (location, currentTime) => {
+  try {
+    const { latitude, longitude } = location;
+    const lst = calculateLST(longitude, currentTime);
+    
+    // Process star catalog
+    const visibleStars = starCatalog
+      .map(star => {
+        const position = calculateCelestialPosition(star.ra, star.dec, lst, latitude);
+        return {
+          ...star,
+          ...position,
+          visible: position.altitude > 0
+        };
+      })
+      .filter(star => star.visible && star.magnitude < 6.5) // Only visible stars
+      .slice(0, 2000); // Limit for performance
+
+    // Calculate planet positions (simplified)
+    const planets = await calculatePlanetPositions(latitude, longitude, currentTime, lst);
+    
+    // Get constellation data
+    const constellations = constellationData.map(constellation => ({
+      ...constellation,
+      stars: constellation.stars.map(starId => 
+        visibleStars.find(star => star.id === starId)
+      ).filter(Boolean)
+    }));
+
+    return {
+      stars: visibleStars,
+      planets: planets,
+      constellations: constellations
+    };
+  } catch (error) {
+    console.error('Error fetching celestial data:', error);
+    throw error;
+  }
+};
+
+const calculatePlanetPositions = async (lat, lng, date, lst) => {
+  // Simplified planet position calculation
+  // In a real implementation, you'd use more precise ephemeris data
+  const planets = [
+    { name: 'Mercury', ra: 10.5, dec: 15.2, magnitude: 0.0, color: '#8c7853' },
+    { name: 'Venus', ra: 14.2, dec: -8.5, magnitude: -4.0, color: '#ffc649' },
+    { name: 'Mars', ra: 8.8, dec: 22.1, magnitude: 1.5, color: '#cd5c5c' },
+    { name: 'Jupiter', ra: 22.3, dec: -12.8, magnitude: -2.5, color: '#d2691e' },
+    { name: 'Saturn', ra: 20.1, dec: -18.2, magnitude: 0.5, color: '#fab76e' }
+  ];
+
+  return planets.map(planet => {
+    const position = calculateCelestialPosition(planet.ra, planet.dec, lst, lat);
+    return {
+      ...planet,
+      ...position,
+      visible: position.altitude > 0,
+      type: 'planet'
+    };
+  }).filter(planet => planet.visible);
+};
+
+export const fetchSatelliteData = async (location, currentTime) => {
+  try {
+    // Using a simplified satellite tracking
+    // In production, you'd use APIs like N2YO or similar
+    const satellites = [
+      {
+        name: 'International Space Station',
+        altitude: 45.2,
+        azimuth: 180.5,
+        magnitude: -3.0,
+        visible: true,
+        type: 'satellite'
+      }
+    ];
+
+    return satellites;
+  } catch (error) {
+    console.error('Error fetching satellite data:', error);
+    return [];
+  }
+};
+
+export const searchCelestialObjects = (query, stars, planets, constellations) => {
+  const results = [];
+  const searchTerm = query.toLowerCase();
+
+  // Search stars
+  stars.forEach(star => {
+    if (star.name && star.name.toLowerCase().includes(searchTerm)) {
+      results.push({ ...star, type: 'star' });
+    }
+  });
+
+  // Search planets
+  planets.forEach(planet => {
+    if (planet.name.toLowerCase().includes(searchTerm)) {
+      results.push({ ...planet, type: 'planet' });
+    }
+  });
+
+  // Search constellations
+  constellations.forEach(constellation => {
+    if (constellation.name.toLowerCase().includes(searchTerm)) {
+      results.push({ ...constellation, type: 'constellation' });
+    }
+  });
+
+  return results.slice(0, 20); // Limit results
+};
+
+export const getObjectDetails = async (object) => {
+  // Fetch detailed information about the selected object
+  try {
+    let details = {
+      name: object.name,
+      type: object.type,
+      coordinates: {
+        ra: object.ra,
+        dec: object.dec,
+        altitude: object.altitude,
+        azimuth: object.azimuth
+      }
+    };
+
+    if (object.type === 'star') {
+      details = {
+        ...details,
+        magnitude: object.magnitude,
+        spectralClass: object.spectralClass || 'Unknown',
+        distance: object.distance || 'Unknown',
+        description: `${object.name} is a star with apparent magnitude ${object.magnitude}.`
+      };
+    } else if (object.type === 'planet') {
+      details = {
+        ...details,
+        magnitude: object.magnitude,
+        description: getPlanetDescription(object.name)
+      };
+    } else if (object.type === 'constellation') {
+      details = {
+        ...details,
+        mythology: object.mythology || 'Ancient constellation with rich mythological history.',
+        stars: object.stars?.length || 0,
+        description: object.description || `The constellation ${object.name}.`
+      };
+    }
+
+    return details;
+  } catch (error) {
+    console.error('Error fetching object details:', error);
+    return null;
+  }
+};
+
+const getPlanetDescription = (planetName) => {
+  const descriptions = {
+    'Mercury': 'The smallest planet in our solar system and closest to the Sun.',
+    'Venus': 'The hottest planet in our solar system, often called Earth\'s twin.',
+    'Mars': 'The Red Planet, known for its rusty color from iron oxide.',
+    'Jupiter': 'The largest planet in our solar system, a gas giant with many moons.',
+    'Saturn': 'Famous for its prominent ring system, the second-largest planet.'
+  };
+  
+  return descriptions[planetName] || `${planetName} is a celestial body in our solar system.`;
+};
