@@ -1,10 +1,13 @@
 import axios from 'axios';
-import { starCatalog } from '../data/starCatalog';
 import { constellationData } from '../data/constellations';
 
-// NASA API endpoints (using free APIs)
-const NASA_API_KEY = 'DEMO_KEY'; // Replace with actual API key
+// Backend API endpoints
+const BACKEND_BASE_URL = process.env.REACT_APP_BACKEND_URL || 'http://localhost:5000';
+const NASA_API_KEY = process.env.REACT_APP_NASA_API_KEY || 'DEMO_KEY';
 const NASA_BASE_URL = 'https://api.nasa.gov';
+
+// Cache for star catalog
+let cachedStarCatalog = null;
 
 // Calculate celestial coordinates
 const calculateCelestialPosition = (ra, dec, lst, lat) => {
@@ -49,11 +52,26 @@ const calculateLST = (longitude, date) => {
 
 export const fetchCelestialData = async (location, currentTime) => {
   try {
-    const { latitude, longitude } = location;
+    const { latitude, longitude, altitude = 0 } = location;
     const lst = calculateLST(longitude, currentTime);
     
-    // Process star catalog
-    const visibleStars = starCatalog
+    // Fetch star catalog from backend if not cached
+    if (!cachedStarCatalog) {
+      try {
+        const starResponse = await axios.get(`${BACKEND_BASE_URL}/api/stars`, {
+          params: { magnitudeLimit: 6.5 },
+          timeout: 5000
+        });
+        cachedStarCatalog = starResponse.data.stars;
+      } catch (error) {
+        console.error('Failed to fetch star catalog from backend:', error);
+        // Fallback to empty array if backend unavailable
+        cachedStarCatalog = [];
+      }
+    }
+    
+    // Process star catalog with real coordinates
+    const visibleStars = cachedStarCatalog
       .map(star => {
         const position = calculateCelestialPosition(star.ra, star.dec, lst, latitude);
         return {
@@ -62,11 +80,27 @@ export const fetchCelestialData = async (location, currentTime) => {
           visible: position.altitude > 0
         };
       })
-      .filter(star => star.visible && star.magnitude < 6.5) // Only visible stars
-      .slice(0, 2000); // Limit for performance
+      .filter(star => star.visible && star.magnitude < 6.5)
+      .slice(0, 2000);
 
-    // Calculate planet positions (simplified)
-    const planets = await calculatePlanetPositions(latitude, longitude, currentTime, lst);
+    // Fetch real planet positions from backend
+    let planets = [];
+    try {
+      const planetResponse = await axios.get(`${BACKEND_BASE_URL}/api/ephemeris/planets`, {
+        params: {
+          latitude,
+          longitude,
+          altitude,
+          time: currentTime.toISOString()
+        },
+        timeout: 15000
+      });
+      planets = planetResponse.data.planets || [];
+    } catch (error) {
+      console.error('Failed to fetch planet data from backend:', error);
+      // Fallback to simplified calculation
+      planets = await calculatePlanetPositions(latitude, longitude, currentTime, lst);
+    }
     
     // Get constellation data
     const constellations = constellationData.map(constellation => ({
@@ -111,20 +145,25 @@ const calculatePlanetPositions = async (lat, lng, date, lst) => {
 
 export const fetchSatelliteData = async (location, currentTime) => {
   try {
-    // Using a simplified satellite tracking
-    // In production, you'd use APIs like N2YO or similar
-    const satellites = [
-      {
-        name: 'International Space Station',
-        altitude: 45.2,
-        azimuth: 180.5,
-        magnitude: -3.0,
-        visible: true,
-        type: 'satellite'
-      }
-    ];
-
-    return satellites;
+    const { latitude, longitude, altitude = 0 } = location;
+    
+    // Fetch real satellite positions from backend
+    try {
+      const satelliteResponse = await axios.get(`${BACKEND_BASE_URL}/api/ephemeris/satellites`, {
+        params: {
+          latitude,
+          longitude,
+          altitude,
+          time: currentTime.toISOString()
+        },
+        timeout: 10000
+      });
+      return satelliteResponse.data.satellites || [];
+    } catch (error) {
+      console.error('Failed to fetch satellite data from backend:', error);
+      // Return empty array if backend unavailable
+      return [];
+    }
   } catch (error) {
     console.error('Error fetching satellite data:', error);
     return [];

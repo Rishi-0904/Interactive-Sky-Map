@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useSkyData } from '../contexts/SkyDataContext';
 import { useLocation } from '../contexts/LocationContext';
 import { useUI } from '../contexts/UIContext';
@@ -11,11 +11,31 @@ const SkyMap = () => {
   const { location } = useLocation();
   const { zoom, rotation, setZoom, setRotation } = useUI();
 
+  const handleWheel = useCallback((e) => {
+    if (e.cancelable) {
+      e.preventDefault();
+    }
+    const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
+    setZoom(prev => Math.max(0.5, Math.min(3, prev * zoomFactor)));
+  }, [setZoom]);
+
   useEffect(() => {
     if (canvasRef.current && location) {
       drawSky();
     }
   }, [stars, planets, constellations, overlays, zoom, rotation, location]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const listener = (event) => handleWheel(event);
+    canvas.addEventListener('wheel', listener, { passive: false });
+
+    return () => {
+      canvas.removeEventListener('wheel', listener);
+    };
+  }, [handleWheel]);
 
   const drawSky = () => {
     const canvas = canvasRef.current;
@@ -24,12 +44,16 @@ const SkyMap = () => {
     const ctx = canvas.getContext('2d');
     const { width, height } = canvas;
 
-    // Clear canvas with dark sky background
+    // Create realistic night sky gradient
     const gradient = ctx.createRadialGradient(width/2, height/2, 0, width/2, height/2, Math.max(width, height)/2);
-    gradient.addColorStop(0, '#1a1a2e');
-    gradient.addColorStop(1, '#0a0a0f');
+    gradient.addColorStop(0, '#0f0f23'); // Deep night blue at zenith
+    gradient.addColorStop(0.7, '#1a1a2e'); // Darker towards horizon
+    gradient.addColorStop(1, '#000000'); // Black at horizon
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, height);
+
+    // Add subtle Milky Way effect
+    drawMilkyWay(ctx, width, height);
 
     // Save context for transformations
     ctx.save();
@@ -59,46 +83,116 @@ const SkyMap = () => {
     ctx.restore();
   };
 
+  const drawMilkyWay = (ctx, width, height) => {
+    // Create a subtle Milky Way band across the sky
+    ctx.save();
+    ctx.globalAlpha = 0.15;
+    
+    const milkyWayGradient = ctx.createLinearGradient(0, height * 0.3, width, height * 0.7);
+    milkyWayGradient.addColorStop(0, 'transparent');
+    milkyWayGradient.addColorStop(0.3, '#2a2a3a');
+    milkyWayGradient.addColorStop(0.5, '#3a3a4a');
+    milkyWayGradient.addColorStop(0.7, '#2a2a3a');
+    milkyWayGradient.addColorStop(1, 'transparent');
+    
+    ctx.fillStyle = milkyWayGradient;
+    ctx.fillRect(0, height * 0.3, width, height * 0.4);
+    ctx.restore();
+  };
+
   const drawStars = (ctx, width, height) => {
-    stars.forEach(star => {
+    // Sort stars by magnitude (draw dimmer stars first)
+    const sortedStars = [...stars].sort((a, b) => b.magnitude - a.magnitude);
+    
+    sortedStars.forEach(star => {
       if (!star.visible) return;
 
       const { x, y } = convertToScreenCoords(star.azimuth, star.altitude, width, height);
       
       if (x < 0 || x > width || y < 0 || y > height) return;
 
-      // Star size based on magnitude (brighter = larger)
-      const size = Math.max(1, 5 - star.magnitude);
+      // Realistic star size based on magnitude
+      const magnitude = star.magnitude;
+      let size;
+      if (magnitude < 0) size = 4; // Very bright stars
+      else if (magnitude < 1) size = 3;
+      else if (magnitude < 2) size = 2.5;
+      else if (magnitude < 3) size = 2;
+      else if (magnitude < 4) size = 1.5;
+      else size = 1;
       
-      // Star color based on spectral class
-      const color = getStarColor(star.spectralClass);
+      // Star color based on spectral class with more realistic colors
+      const color = getRealisticStarColor(star.spectralClass);
       
-      // Draw star with glow effect
+      // Atmospheric scintillation effect for bright stars
+      const scintillation = magnitude < 2 ? Math.random() * 0.3 + 0.7 : 1;
+      
+      // Draw star with realistic glow
       ctx.save();
-      ctx.globalAlpha = Math.max(0.3, 1 - star.magnitude / 6);
       
-      // Outer glow
-      const glowGradient = ctx.createRadialGradient(x, y, 0, x, y, size * 3);
+      // Base opacity based on magnitude
+      const baseOpacity = Math.max(0.4, Math.min(1, (6 - magnitude) / 6));
+      ctx.globalAlpha = baseOpacity * scintillation;
+      
+      // Diffraction spikes for very bright stars
+      if (magnitude < 1.5) {
+        drawDiffractionSpikes(ctx, x, y, size, color);
+      }
+      
+      // Outer glow (atmospheric effect)
+      const glowSize = size * (magnitude < 2 ? 4 : 3);
+      const glowGradient = ctx.createRadialGradient(x, y, 0, x, y, glowSize);
       glowGradient.addColorStop(0, color);
+      glowGradient.addColorStop(0.3, color + '80'); // Semi-transparent
       glowGradient.addColorStop(1, 'transparent');
       ctx.fillStyle = glowGradient;
-      ctx.fillRect(x - size * 3, y - size * 3, size * 6, size * 6);
+      ctx.fillRect(x - glowSize, y - glowSize, glowSize * 2, glowSize * 2);
       
-      // Star core
+      // Star core with slight blur for realism
+      ctx.shadowColor = color;
+      ctx.shadowBlur = size * 0.5;
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(x, y, size, 0, 2 * Math.PI);
       ctx.fill();
+      ctx.shadowBlur = 0;
       
       // Star name label for bright stars
       if (overlays.starLabels && star.magnitude < 2.0 && star.name) {
+        ctx.globalAlpha = 0.8;
         ctx.fillStyle = '#ffffff';
-        ctx.font = '12px Arial';
+        ctx.font = '11px Arial';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2;
+        ctx.strokeText(star.name, x + size + 5, y - 5);
         ctx.fillText(star.name, x + size + 5, y - 5);
       }
       
       ctx.restore();
     });
+  };
+
+  const drawDiffractionSpikes = (ctx, x, y, size, color) => {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 0.5;
+    ctx.globalAlpha = 0.6;
+    
+    const spikeLength = size * 8;
+    
+    // Vertical spike
+    ctx.beginPath();
+    ctx.moveTo(x, y - spikeLength);
+    ctx.lineTo(x, y + spikeLength);
+    ctx.stroke();
+    
+    // Horizontal spike
+    ctx.beginPath();
+    ctx.moveTo(x - spikeLength, y);
+    ctx.lineTo(x + spikeLength, y);
+    ctx.stroke();
+    
+    ctx.restore();
   };
 
   const drawPlanets = (ctx, width, height) => {
@@ -109,31 +203,113 @@ const SkyMap = () => {
       
       if (x < 0 || x > width || y < 0 || y > height) return;
 
-      const size = Math.max(3, 8 - planet.magnitude);
+      // Realistic planet size based on magnitude and actual size
+      let size = Math.max(2, 6 - planet.magnitude);
+      if (planet.name === 'Jupiter') size *= 1.2;
+      if (planet.name === 'Venus') size *= 1.1;
       
-      // Draw planet
       ctx.save();
-      ctx.fillStyle = planet.color || '#ffd700';
+      
+      // Planet-specific realistic colors and effects
+      const planetColor = getPlanetColor(planet.name);
+      
+      // Draw planet with atmospheric glow
+      const glowSize = size * 3;
+      const glowGradient = ctx.createRadialGradient(x, y, 0, x, y, glowSize);
+      glowGradient.addColorStop(0, planetColor);
+      glowGradient.addColorStop(0.4, planetColor + '60');
+      glowGradient.addColorStop(1, 'transparent');
+      ctx.fillStyle = glowGradient;
+      ctx.fillRect(x - glowSize, y - glowSize, glowSize * 2, glowSize * 2);
+      
+      // Planet disc with subtle shading
+      const planetGradient = ctx.createRadialGradient(x - size/3, y - size/3, 0, x, y, size);
+      planetGradient.addColorStop(0, lightenColor(planetColor, 20));
+      planetGradient.addColorStop(1, planetColor);
+      ctx.fillStyle = planetGradient;
       ctx.beginPath();
       ctx.arc(x, y, size, 0, 2 * Math.PI);
       ctx.fill();
       
-      // Planet glow
-      const glowGradient = ctx.createRadialGradient(x, y, 0, x, y, size * 2);
-      glowGradient.addColorStop(0, planet.color || '#ffd700');
-      glowGradient.addColorStop(1, 'transparent');
-      ctx.fillStyle = glowGradient;
-      ctx.fillRect(x - size * 2, y - size * 2, size * 4, size * 4);
+      // Add subtle shadow for 3D effect
+      ctx.fillStyle = darkenColor(planetColor, 30);
+      ctx.beginPath();
+      ctx.arc(x + size/4, y + size/4, size * 0.8, 0, 2 * Math.PI);
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
       
-      // Planet label
+      // Special effects for specific planets
+      if (planet.name === 'Saturn') {
+        drawSaturnRings(ctx, x, y, size);
+      }
+      
+      // Planet label with better styling
       if (overlays.planetLabels) {
+        ctx.globalAlpha = 0.9;
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 14px Arial';
-        ctx.fillText(planet.name, x + size + 8, y + 5);
+        ctx.font = 'bold 12px Arial';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2;
+        ctx.strokeText(planet.name, x + size + 8, y + 4);
+        ctx.fillText(planet.name, x + size + 8, y + 4);
       }
       
       ctx.restore();
     });
+  };
+
+  const getPlanetColor = (planetName) => {
+    const colors = {
+      'Mercury': '#8c7853',
+      'Venus': '#ffc649',
+      'Mars': '#cd5c5c',
+      'Jupiter': '#d2691e',
+      'Saturn': '#fab76e',
+      'Uranus': '#4fd0e3',
+      'Neptune': '#4169e1'
+    };
+    return colors[planetName] || '#ffd700';
+  };
+
+  const lightenColor = (color, percent) => {
+    const num = parseInt(color.replace("#",""), 16);
+    const amt = Math.round(2.55 * percent);
+    const R = (num >> 16) + amt;
+    const G = (num >> 8 & 0x00FF) + amt;
+    const B = (num & 0x0000FF) + amt;
+    return "#" + (0x1000000 + (R < 255 ? R < 1 ? 0 : R : 255) * 0x10000 +
+      (G < 255 ? G < 1 ? 0 : G : 255) * 0x100 +
+      (B < 255 ? B < 1 ? 0 : B : 255)).toString(16).slice(1);
+  };
+
+  const darkenColor = (color, percent) => {
+    const num = parseInt(color.replace("#",""), 16);
+    const amt = Math.round(2.55 * percent);
+    const R = (num >> 16) - amt;
+    const G = (num >> 8 & 0x00FF) - amt;
+    const B = (num & 0x0000FF) - amt;
+    return "#" + (0x1000000 + (R > 255 ? 255 : R < 0 ? 0 : R) * 0x10000 +
+      (G > 255 ? 255 : G < 0 ? 0 : G) * 0x100 +
+      (B > 255 ? 255 : B < 0 ? 0 : B)).toString(16).slice(1);
+  };
+
+  const drawSaturnRings = (ctx, x, y, size) => {
+    ctx.save();
+    ctx.strokeStyle = '#fab76e';
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.6;
+    
+    // Draw rings as ellipses
+    ctx.beginPath();
+    ctx.ellipse(x, y, size * 1.8, size * 0.3, 0, 0, 2 * Math.PI);
+    ctx.stroke();
+    
+    ctx.beginPath();
+    ctx.ellipse(x, y, size * 2.2, size * 0.4, 0, 0, 2 * Math.PI);
+    ctx.stroke();
+    
+    ctx.restore();
   };
 
   const drawConstellations = (ctx, width, height) => {
@@ -178,20 +354,34 @@ const SkyMap = () => {
     return { x, y };
   };
 
-  const getStarColor = (spectralClass) => {
+  const getRealisticStarColor = (spectralClass) => {
     if (!spectralClass) return '#ffffff';
     
     const type = spectralClass.charAt(0);
+    const subclass = parseInt(spectralClass.charAt(1)) || 5;
+    
     switch (type) {
-      case 'O': return '#9bb0ff';
-      case 'B': return '#aabfff';
-      case 'A': return '#cad7ff';
-      case 'F': return '#f8f7ff';
-      case 'G': return '#fff4ea';
-      case 'K': return '#ffd2a1';
-      case 'M': return '#ffad51';
-      default: return '#ffffff';
+      case 'O': 
+        return subclass < 5 ? '#9bb0ff' : '#aabfff'; // Blue-white to blue
+      case 'B': 
+        return subclass < 5 ? '#aabfff' : '#cad7ff'; // Blue-white
+      case 'A': 
+        return subclass < 5 ? '#cad7ff' : '#f8f7ff'; // White to blue-white
+      case 'F': 
+        return subclass < 5 ? '#f8f7ff' : '#fff4ea'; // White to yellow-white
+      case 'G': 
+        return subclass < 5 ? '#fff4ea' : '#ffefca'; // Yellow-white to yellow (like our Sun)
+      case 'K': 
+        return subclass < 5 ? '#ffd2a1' : '#ffb56c'; // Orange
+      case 'M': 
+        return subclass < 5 ? '#ffad51' : '#ff8c42'; // Red-orange to red
+      default: 
+        return '#ffffff';
     }
+  };
+
+  const getStarColor = (spectralClass) => {
+    return getRealisticStarColor(spectralClass);
   };
 
   const handleMouseDown = (e) => {
@@ -215,12 +405,6 @@ const SkyMap = () => {
 
   const handleMouseUp = () => {
     setIsDragging(false);
-  };
-
-  const handleWheel = (e) => {
-    e.preventDefault();
-    const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
-    setZoom(prev => Math.max(0.5, Math.min(3, prev * zoomFactor)));
   };
 
   const handleClick = (e) => {
@@ -275,7 +459,6 @@ const SkyMap = () => {
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseUp}
-      onWheel={handleWheel}
       onClick={handleClick}
     />
   );
