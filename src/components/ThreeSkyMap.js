@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Html, Stars as DreiStars, Line } from '@react-three/drei';
 import * as THREE from 'three';
@@ -25,8 +25,10 @@ const getStarColor = (spectralClass) => {
     return colorMap[type] || '#ffffff';
 };
 
-// Beautiful glowing star field with proper magnitudes
+// Beautiful glowing star field with twinkling effect
 const StarField = ({ stars }) => {
+    const pointsRef = useRef();
+
     // Generate soft glow texture for stars
     const starTexture = useMemo(() => {
         const canvas = document.createElement('canvas');
@@ -48,12 +50,13 @@ const StarField = ({ stars }) => {
         return new THREE.CanvasTexture(canvas);
     }, []);
 
-    const [positions, colors, sizes] = useMemo(() => {
+    const [positions, colors, sizes, twinkleOffsets] = useMemo(() => {
         const pos = [];
         const col = [];
         const siz = [];
+        const twinkle = [];
 
-        stars.forEach(star => {
+        stars.forEach((star, index) => {
             const [x, y, z] = raDecToVector3(star.ra, star.dec, 400);
             pos.push(x, y, z);
 
@@ -61,18 +64,34 @@ const StarField = ({ stars }) => {
             col.push(color.r, color.g, color.b);
 
             // Brighter stars (lower magnitude) should be larger
-            // Magnitude scale: -1.5 (Sirius) to 6 (dim)
             const size = Math.max(2, (7 - star.magnitude) * 3);
             siz.push(size);
+
+            // Random offset for twinkling - each star twinkles at different rate
+            twinkle.push(Math.random() * Math.PI * 2);
         });
 
-        return [new Float32Array(pos), new Float32Array(col), new Float32Array(siz)];
+        return [
+            new Float32Array(pos),
+            new Float32Array(col),
+            new Float32Array(siz),
+            new Float32Array(twinkle)
+        ];
     }, [stars]);
+
+    // Animate star twinkling
+    useFrame((state) => {
+        if (pointsRef.current && pointsRef.current.material) {
+            // Subtle opacity variation for twinkling effect
+            const time = state.clock.elapsedTime;
+            pointsRef.current.material.opacity = 0.7 + Math.sin(time * 0.5) * 0.15;
+        }
+    });
 
     if (positions.length === 0) return null;
 
     return (
-        <points>
+        <points ref={pointsRef}>
             <bufferGeometry>
                 <bufferAttribute attach="attributes-position" count={positions.length / 3} array={positions} itemSize={3} />
                 <bufferAttribute attach="attributes-color" count={colors.length / 3} array={colors} itemSize={3} />
@@ -137,6 +156,87 @@ const Planet = ({ ra, dec, name, magnitude, color }) => {
             <Html distanceFactor={15} style={{ pointerEvents: 'none' }}>
                 <div className="bg-black/70 text-yellow-200 px-2 py-1 rounded text-xs font-medium whitespace-nowrap shadow-lg border border-yellow-500/30">
                     {name}
+                </div>
+            </Html>
+        </group>
+    );
+};
+
+// Moon component with realistic appearance
+const Moon = ({ currentTime }) => {
+    const moonData = useMemo(() => {
+        if (!currentTime) return null;
+
+        // Import astronomy engine functions
+        const Astronomy = require('astronomy-engine');
+
+        try {
+            const observer = new Astronomy.Observer(0, 0, 0);
+            const equ = Astronomy.Equator(Astronomy.Body.Moon, currentTime, observer, false, true);
+            const illum = Astronomy.Illumination(Astronomy.Body.Moon, currentTime);
+
+            return {
+                ra: equ.ra,
+                dec: equ.dec,
+                phase: illum.phase_fraction,
+                phaseAngle: illum.phase_angle
+            };
+        } catch (error) {
+            console.warn('Failed to calculate Moon position:', error);
+            // Fallback position
+            return {
+                ra: 12,
+                dec: 0,
+                phase: 0.5,
+                phaseAngle: 90
+            };
+        }
+    }, [currentTime]);
+
+    if (!moonData) return null;
+
+    const position = useMemo(() => raDecToVector3(moonData.ra, moonData.dec, 385), [moonData]);
+    const moonRef = useRef();
+
+    // Animate moon glow
+    useFrame((state) => {
+        if (moonRef.current) {
+            const glowIntensity = 0.3 + Math.sin(state.clock.elapsedTime * 0.3) * 0.1;
+            moonRef.current.scale.set(1 + glowIntensity * 0.5, 1 + glowIntensity * 0.5, 1 + glowIntensity * 0.5);
+        }
+    });
+
+    return (
+        <group position={position}>
+            {/* Moon sphere */}
+            <mesh>
+                <sphereGeometry args={[4, 32, 32]} />
+                <meshBasicMaterial color="#f4f1de" />
+            </mesh>
+            {/* Moon glow */}
+            <mesh ref={moonRef} scale={1.3}>
+                <sphereGeometry args={[4, 32, 32]} />
+                <meshBasicMaterial
+                    color="#fff5e1"
+                    transparent
+                    opacity={0.4}
+                    blending={THREE.AdditiveBlending}
+                />
+            </mesh>
+            {/* Brighter glow ring */}
+            <mesh scale={1.8}>
+                <sphereGeometry args={[4, 32, 32]} />
+                <meshBasicMaterial
+                    color="#ffffff"
+                    transparent
+                    opacity={0.15}
+                    blending={THREE.AdditiveBlending}
+                />
+            </mesh>
+            {/* Label */}
+            <Html distanceFactor={12} style={{ pointerEvents: 'none' }}>
+                <div className="bg-black/70 text-blue-100 px-2 py-1 rounded text-xs font-medium whitespace-nowrap shadow-lg border border-blue-400/30">
+                    Moon {Math.round(moonData.phase * 100)}%
                 </div>
             </Html>
         </group>
@@ -278,6 +378,66 @@ const CompassMarkers = () => {
     );
 };
 
+// Shooting star component
+const ShootingStar = ({ delay = 0 }) => {
+    const lineRef = useRef();
+    const [active, setActive] = useState(false);
+    const [position, setPosition] = useState({ start: [0, 0, 0], end: [0, 0, 0] });
+
+    // Generate random trajectory when activated
+    const generateTrajectory = () => {
+        const start = [
+            Math.random() * 200 - 100,
+            Math.random() * 100 + 50,
+            Math.random() * 200 - 100
+        ];
+        const end = [
+            start[0] + Math.random() * 100 - 50,
+            start[1] - Math.random() * 80 - 40,
+            start[2] + Math.random() * 100 - 50
+        ];
+        setPosition({ start, end });
+    };
+
+    useFrame((state) => {
+        const time = state.clock.elapsedTime;
+
+        // Trigger shooting star at random intervals
+        if (!active && time > delay && Math.random() < 0.002) {
+            setActive(true);
+            generateTrajectory();
+            setTimeout(() => setActive(false), 1000);
+        }
+
+        if (lineRef.current && active) {
+            const progress = ((time - delay) % 1);
+            lineRef.current.material.opacity = Math.sin(progress * Math.PI) * 0.8;
+        }
+    });
+
+    if (!active) return null;
+
+    return (
+        <Line
+            ref={lineRef}
+            points={[position.start, position.end]}
+            color="#ffffff"
+            lineWidth={2}
+            transparent
+        />
+    );
+};
+
+const ShootingStars = () => {
+    return (
+        <group>
+            {Array.from({ length: 3 }).map((_, i) => (
+                <ShootingStar key={i} delay={i * 10} />
+            ))}
+        </group>
+    );
+};
+
 // Main sky map component
 const ThreeSkyMap = () => {
     const { planets, currentTime } = useSkyData();
@@ -312,13 +472,13 @@ const ThreeSkyMap = () => {
                         />
                     </mesh>
 
-                    {/* Background procedural stars for depth */}
+                    {/* Background procedural stars for depth - INCREASED COUNT */}
                     <DreiStars
                         radius={420}
-                        depth={30}
-                        count={3000}
-                        factor={3}
-                        saturation={0.5}
+                        depth={50}
+                        count={8000}
+                        factor={4}
+                        saturation={0.6}
                         fade
                         speed={0}
                     />
@@ -331,6 +491,9 @@ const ThreeSkyMap = () => {
 
                     {/* Constellation lines */}
                     <ConstellationLines />
+
+                    {/* The Moon - our natural satellite */}
+                    <Moon currentTime={currentTime} />
 
                     {/* Planets */}
                     {planets && planets.map((p, i) => (
@@ -348,6 +511,9 @@ const ThreeSkyMap = () => {
                 {/* Ground and compass */}
                 <Ground />
                 <CompassMarkers />
+
+                {/* Shooting stars effect */}
+                <ShootingStars />
 
                 {/* Smooth orbital controls */}
                 <OrbitControls
