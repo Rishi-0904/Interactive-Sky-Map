@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import SkyMap from './components/SkyMap';
+import ThreeSkyMap from './components/ThreeSkyMap';
 import ControlPanel from './components/ControlPanel';
 import LocationModal from './components/LocationModal';
 import ObjectDetails from './components/ObjectDetails';
@@ -38,30 +38,30 @@ function App() {
       <SkyDataProvider>
         <UIProvider>
           <div className={`min-h-screen ${nightMode ? 'bg-space-dark' : 'bg-blue-900'} text-white relative overflow-hidden`}>
-            
+
             {/* Main Sky View */}
-            <SkyMap />
-            
+            <ThreeSkyMap />
+
             {/* Control Panels */}
-            <ControlPanel 
-              nightMode={nightMode} 
+            <ControlPanel
+              nightMode={nightMode}
               setNightMode={setNightMode}
             />
-            
+
             {/* Search Panel */}
             <SearchPanel />
-            
+
             {/* Time Controls */}
             <TimeControls />
-            
+
             {/* Object Details Modal */}
             <ObjectDetails />
-            
+
             {/* Location Setup Modal */}
             {!isLocationSet && (
               <LocationModal onLocationSet={() => setIsLocationSet(true)} />
             )}
-            
+
             {/* Loading Overlay */}
             <div id="loading-overlay" className="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
               <div className="text-center">
@@ -69,7 +69,7 @@ function App() {
                 <p>Loading celestial data...</p>
               </div>
             </div>
-            
+
           </div>
         </UIProvider>
       </SkyDataProvider>

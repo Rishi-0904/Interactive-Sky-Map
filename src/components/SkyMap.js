@@ -11,32 +11,6 @@ const SkyMap = () => {
   const { location } = useLocation();
   const { zoom, rotation, setZoom, setRotation } = useUI();
 
-  const handleWheel = useCallback((e) => {
-    if (e.cancelable) {
-      e.preventDefault();
-    }
-    const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
-    setZoom(prev => Math.max(0.5, Math.min(3, prev * zoomFactor)));
-  }, [setZoom]);
-
-  useEffect(() => {
-    if (canvasRef.current && location) {
-      drawSky();
-    }
-  }, [stars, planets, constellations, overlays, zoom, rotation, location]);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const listener = (event) => handleWheel(event);
-    canvas.addEventListener('wheel', listener, { passive: false });
-
-    return () => {
-      canvas.removeEventListener('wheel', listener);
-    };
-  }, [handleWheel]);
-
   const drawSky = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -82,6 +56,32 @@ const SkyMap = () => {
 
     ctx.restore();
   };
+
+  useEffect(() => {
+    if (canvasRef.current && location) {
+      drawSky();
+    }
+  }, [stars, planets, constellations, overlays, zoom, rotation, location]);
+
+  const handleWheel = useCallback((e) => {
+    if (e.cancelable) {
+      e.preventDefault();
+    }
+    const zoomFactor = e.deltaY > 0 ? 0.9 : 1.1;
+    setZoom(prev => Math.max(0.5, Math.min(3, prev * zoomFactor)));
+  }, [setZoom]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const listener = (event) => handleWheel(event);
+    canvas.addEventListener('wheel', listener, { passive: false });
+
+    return () => {
+      canvas.removeEventListener('wheel', listener);
+    };
+  }, [handleWheel]);
 
   const drawMilkyWay = (ctx, width, height) => {
     // Create a subtle Milky Way band across the sky
@@ -378,10 +378,6 @@ const SkyMap = () => {
       default: 
         return '#ffffff';
     }
-  };
-
-  const getStarColor = (spectralClass) => {
-    return getRealisticStarColor(spectralClass);
   };
 
   const handleMouseDown = (e) => {

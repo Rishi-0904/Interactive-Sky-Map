@@ -1,5 +1,9 @@
 import axios from 'axios';
+import * as Astronomy from 'astronomy-engine';
+import { getPlanetPosition } from '../utils/astroUtils';
+
 import { constellationData } from '../data/constellations';
+import { starCatalog } from '../data/starCatalog';
 
 // Backend API endpoints
 const BACKEND_BASE_URL = process.env.REACT_APP_BACKEND_URL || 'http://localhost:5000';
@@ -16,23 +20,23 @@ const calculateCelestialPosition = (ra, dec, lst, lat) => {
   const decRad = dec * Math.PI / 180;
   const latRad = lat * Math.PI / 180;
   const lstRad = lst * Math.PI / 180;
-  
+
   const hourAngle = lstRad - raRad;
-  
+
   // Calculate altitude
-  const sinAlt = Math.sin(decRad) * Math.sin(latRad) + 
-                 Math.cos(decRad) * Math.cos(latRad) * Math.cos(hourAngle);
+  const sinAlt = Math.sin(decRad) * Math.sin(latRad) +
+    Math.cos(decRad) * Math.cos(latRad) * Math.cos(hourAngle);
   const altitude = Math.asin(sinAlt) * 180 / Math.PI;
-  
+
   // Calculate azimuth
-  const cosAz = (Math.sin(decRad) - Math.sin(latRad) * sinAlt) / 
-                (Math.cos(latRad) * Math.cos(Math.asin(sinAlt)));
+  const cosAz = (Math.sin(decRad) - Math.sin(latRad) * sinAlt) /
+    (Math.cos(latRad) * Math.cos(Math.asin(sinAlt)));
   let azimuth = Math.acos(cosAz) * 180 / Math.PI;
-  
+
   if (Math.sin(hourAngle) > 0) {
     azimuth = 360 - azimuth;
   }
-  
+
   return { altitude, azimuth };
 };
 
@@ -40,21 +44,54 @@ const calculateCelestialPosition = (ra, dec, lst, lat) => {
 const calculateLST = (longitude, date) => {
   const J2000 = new Date('2000-01-01T12:00:00Z');
   const daysSinceJ2000 = (date - J2000) / (1000 * 60 * 60 * 24);
-  
+
   // Greenwich Mean Sidereal Time
   const gmst = 18.697374558 + 24.06570982441908 * daysSinceJ2000;
-  
+
   // Local Sidereal Time
   const lst = gmst + longitude / 15;
-  
+
   return (lst % 24) * 15; // Convert to degrees
 };
+
+
+async function calculatePlanetPositions(lat, lng, date, lst) {
+  const planetNames = ['Mercury', 'Venus', 'Mars', 'Jupiter', 'Saturn', 'Uranus', 'Neptune'];
+
+  return planetNames.map(name => {
+    const pos = getPlanetPosition(name, date);
+    if (!pos) return null;
+
+    // Calculate Az/Alt for valid visibility check
+    const observer = new Astronomy.Observer(lat, lng, 0);
+    const horizon = Astronomy.Horizon(date, Astronomy.Observer(lat, lng, 0), pos.ra, pos.dec, 'normal');
+
+    return {
+      name,
+      ra: pos.ra,
+      dec: pos.dec,
+      magnitude: getPlanetMagnitude(name, pos.dist),
+      azimuth: horizon.azimuth,
+      altitude: horizon.altitude,
+      visible: horizon.altitude > 0,
+      type: 'planet'
+    };
+  }).filter(Boolean);
+};
+
+function getPlanetMagnitude(name, dist) {
+  const mags = {
+    'Mercury': -0.5, 'Venus': -4.4, 'Mars': -1.5,
+    'Jupiter': -2.7, 'Saturn': 0.4, 'Uranus': 5.7, 'Neptune': 7.8
+  };
+  return mags[name] || 0;
+}
 
 export const fetchCelestialData = async (location, currentTime) => {
   try {
     const { latitude, longitude, altitude = 0 } = location;
     const lst = calculateLST(longitude, currentTime);
-    
+
     // Fetch star catalog from backend if not cached
     if (!cachedStarCatalog) {
       try {
@@ -64,12 +101,11 @@ export const fetchCelestialData = async (location, currentTime) => {
         });
         cachedStarCatalog = starResponse.data.stars;
       } catch (error) {
-        console.error('Failed to fetch star catalog from backend:', error);
-        // Fallback to empty array if backend unavailable
-        cachedStarCatalog = [];
+        console.warn('Failed to fetch star catalog from backend, using local catalog:', error);
+        cachedStarCatalog = starCatalog;
       }
     }
-    
+
     // Process star catalog with real coordinates
     const visibleStars = cachedStarCatalog
       .map(star => {
@@ -101,11 +137,11 @@ export const fetchCelestialData = async (location, currentTime) => {
       // Fallback to simplified calculation
       planets = await calculatePlanetPositions(latitude, longitude, currentTime, lst);
     }
-    
+
     // Get constellation data
     const constellations = constellationData.map(constellation => ({
       ...constellation,
-      stars: constellation.stars.map(starId => 
+      stars: constellation.stars.map(starId =>
         visibleStars.find(star => star.id === starId)
       ).filter(Boolean)
     }));
@@ -121,32 +157,16 @@ export const fetchCelestialData = async (location, currentTime) => {
   }
 };
 
-const calculatePlanetPositions = async (lat, lng, date, lst) => {
-  // Simplified planet position calculation
-  // In a real implementation, you'd use more precise ephemeris data
-  const planets = [
-    { name: 'Mercury', ra: 10.5, dec: 15.2, magnitude: 0.0, color: '#8c7853' },
-    { name: 'Venus', ra: 14.2, dec: -8.5, magnitude: -4.0, color: '#ffc649' },
-    { name: 'Mars', ra: 8.8, dec: 22.1, magnitude: 1.5, color: '#cd5c5c' },
-    { name: 'Jupiter', ra: 22.3, dec: -12.8, magnitude: -2.5, color: '#d2691e' },
-    { name: 'Saturn', ra: 20.1, dec: -18.2, magnitude: 0.5, color: '#fab76e' }
-  ];
 
-  return planets.map(planet => {
-    const position = calculateCelestialPosition(planet.ra, planet.dec, lst, lat);
-    return {
-      ...planet,
-      ...position,
-      visible: position.altitude > 0,
-      type: 'planet'
-    };
-  }).filter(planet => planet.visible);
-};
+
+
+
+
 
 export const fetchSatelliteData = async (location, currentTime) => {
   try {
     const { latitude, longitude, altitude = 0 } = location;
-    
+
     // Fetch real satellite positions from backend
     try {
       const satelliteResponse = await axios.get(`${BACKEND_BASE_URL}/api/ephemeris/satellites`, {
@@ -250,6 +270,6 @@ const getPlanetDescription = (planetName) => {
     'Jupiter': 'The largest planet in our solar system, a gas giant with many moons.',
     'Saturn': 'Famous for its prominent ring system, the second-largest planet.'
   };
-  
+
   return descriptions[planetName] || `${planetName} is a celestial body in our solar system.`;
 };
