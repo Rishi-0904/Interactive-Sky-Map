@@ -5,6 +5,7 @@ import LocationModal from './components/LocationModal';
 import ObjectDetails from './components/ObjectDetails';
 import SearchPanel from './components/SearchPanel';
 import TimeControls from './components/TimeControls';
+import ExportShare from './components/ExportShare';
 import { LocationProvider } from './contexts/LocationContext';
 import { SkyDataProvider } from './contexts/SkyDataContext';
 import { UIProvider } from './contexts/UIContext';
@@ -47,6 +48,9 @@ function App() {
               nightMode={nightMode}
               setNightMode={setNightMode}
             />
+
+            {/* Export/Share Panel */}
+            <ExportShare />
 
             {/* Search Panel */}
             <SearchPanel />
