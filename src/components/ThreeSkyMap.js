@@ -472,13 +472,37 @@ const ThreeSkyMap = () => {
                         />
                     </mesh>
 
-                    {/* Background procedural stars for depth - INCREASED COUNT */}
+                    {/* Background procedural stars - ULTRA MASSIVE 50,000+ STARS! */}
+
+                    {/* Layer 1: Bright foreground stars */}
                     <DreiStars
-                        radius={420}
-                        depth={50}
-                        count={8000}
+                        radius={450}
+                        depth={100}
+                        count={25000}
+                        factor={7}
+                        saturation={0.9}
+                        fade
+                        speed={0}
+                    />
+
+                    {/* Layer 2: Medium distant stars */}
+                    <DreiStars
+                        radius={440}
+                        depth={60}
+                        count={18000}
                         factor={4}
                         saturation={0.6}
+                        fade
+                        speed={0}
+                    />
+
+                    {/* Layer 3: Faint deep space stars */}
+                    <DreiStars
+                        radius={430}
+                        depth={40}
+                        count={12000}
+                        factor={2}
+                        saturation={0.3}
                         fade
                         speed={0}
                     />
