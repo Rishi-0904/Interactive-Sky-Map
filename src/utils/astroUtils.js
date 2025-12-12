@@ -19,26 +19,47 @@ export const calculateLST = (date, longitude) => {
 };
 
 export const getPlanetPosition = (planetName, date) => {
-    // Planet names must match Astronomy.Body keys
-    const body = Astronomy.Body[planetName];
-    if (!body) return null;
-    // Geocentric coordinates (Earth-centered)
-    const eq = Astronomy.Equator(body, date, Astronomy.Observer(0, 0, 0), false, true);
-    return {
-        ra: eq.ra, // Hours
-        dec: eq.dec, // Degrees
-        dist: eq.dist // AU
-    };
+    try {
+        // Planet names must match Astronomy.Body keys
+        const body = Astronomy.Body[planetName];
+        if (!body) return null;
+
+        // Geocentric coordinates (Earth-centered)
+        const observer = new Astronomy.Observer(0, 0, 0);
+        const eq = Astronomy.Equator(body, date, observer, false, true);
+
+        return {
+            ra: eq.ra, // Hours
+            dec: eq.dec, // Degrees
+            dist: eq.dist // AU
+        };
+    } catch (error) {
+        console.warn(`Failed to calculate position for ${planetName}:`, error);
+        return null;
+    }
 };
 
 export const getMoonPosition = (date) => {
-    const eq = Astronomy.Equator(Astronomy.Body.Moon, date, Astronomy.Observer(0, 0, 0), false, true);
-    return {
-        ra: eq.ra,
-        dec: eq.dec,
-        dist: eq.dist,
-        phase: Astronomy.MoonPhase(date) // 0-360
-    };
+    try {
+        const observer = new Astronomy.Observer(0, 0, 0);
+        const eq = Astronomy.Equator(Astronomy.Body.Moon, date, observer, false, true);
+
+        return {
+            ra: eq.ra,
+            dec: eq.dec,
+            dist: eq.dist,
+            phase: Astronomy.MoonPhase(date) // 0-360
+        };
+    } catch (error) {
+        console.warn('Failed to calculate Moon position:', error);
+        // Return a default position
+        return {
+            ra: 12,
+            dec: 0,
+            dist: 1,
+            phase: 180
+        };
+    }
 };
 
 export const raDecToVector3 = (ra, dec, radius = 500) => {
